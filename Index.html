@@ -4,7 +4,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>ランダム抽選ツール 1to50</title>
+  <title>1〜50 ランダム抽選ツール</title>
   <style>
     :root {
       --bg: #f4f6fb;
@@ -225,3 +225,361 @@
       display: grid;
       grid-template-columns: repeat(10, 1fr);
       gap: 6px;
+    }
+
+    .grid-cell {
+      aspect-ratio: 1 / 1;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 0.9rem;
+      font-weight: 600;
+      font-variant-numeric: tabular-nums;
+      border-radius: 8px;
+      background: #f8fafc;
+      color: #94a3b8;
+      border: 1px solid var(--border);
+      transition: background 0.2s, color 0.2s, border-color 0.2s, transform 0.2s;
+    }
+
+    .grid-cell.drawn {
+      background: var(--primary-soft);
+      color: var(--primary-soft-text);
+      border-color: #93c5fd;
+    }
+
+    .grid-cell.latest {
+      background: var(--latest-bg);
+      color: #fff;
+      border-color: var(--latest-bg);
+      font-weight: 800;
+      transform: scale(1.06);
+      box-shadow: 0 3px 10px var(--latest-shadow);
+      z-index: 1;
+    }
+
+    .history-empty {
+      font-size: 0.9rem;
+      color: #94a3b8;
+    }
+
+    .history-list {
+      list-style: none;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+
+    .history-item {
+      display: inline-flex;
+      align-items: center;
+      border-radius: 999px;
+      overflow: hidden;
+      border: 1px solid var(--border);
+      font-variant-numeric: tabular-nums;
+      background: #f8fafc;
+    }
+
+    .history-order {
+      font-size: 0.72rem;
+      color: var(--muted);
+      padding: 4px 6px 4px 9px;
+      background: #f1f5f9;
+      border-right: 1px solid var(--border);
+    }
+
+    .history-num {
+      font-size: 0.9rem;
+      font-weight: 700;
+      color: var(--text);
+      padding: 4px 10px 4px 8px;
+    }
+
+    .history-item.latest {
+      border-color: var(--latest-bg);
+    }
+
+    .history-item.latest .history-order {
+      background: #ffedd5;
+      color: #c2410c;
+      border-right-color: #fdba74;
+    }
+
+    .history-item.latest .history-num {
+      background: var(--latest-bg);
+      color: #fff;
+    }
+
+    .note {
+      text-align: center;
+      font-size: 0.78rem;
+      color: var(--muted);
+    }
+
+    @media (max-width: 540px) {
+      .card {
+        padding: 18px;
+      }
+
+      .number-display {
+        width: 140px;
+        height: 140px;
+        font-size: 4rem;
+      }
+
+      .number-grid {
+        grid-template-columns: repeat(5, 1fr);
+        gap: 6px;
+      }
+
+      .section-title {
+        flex-direction: column;
+        align-items: flex-start;
+        gap: 6px;
+      }
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header>
+      <h1>1〜50 ランダム抽選ツール</h1>
+      <button type="button" id="resetBtn" class="reset-btn">リセット</button>
+    </header>
+
+    <main class="card draw-card">
+      <div class="meta">
+        <span>残り <strong id="remainingCount">50</strong> 個</span>
+        <span>／</span>
+        <span>既出 <strong id="drawnCount">0</strong> 個</span>
+      </div>
+
+      <div id="currentNumber" class="number-display is-empty" aria-live="polite">--</div>
+
+      <p id="statusText" class="status-text">ボタンを押すか Space / Enter キーで抽選</p>
+
+      <button type="button" id="drawBtn" class="draw-btn">数字を引く</button>
+    </main>
+
+    <section class="card">
+      <div class="section-title">
+        <span>数字一覧（1〜50）</span>
+        <div class="legend">
+          <span class="legend-item"><span class="dot dot-drawn"></span>既出</span>
+          <span class="legend-item"><span class="dot dot-latest"></span>最新</span>
+        </div>
+      </div>
+      <div id="numberGrid" class="number-grid"></div>
+    </section>
+
+    <section class="card">
+      <div class="section-title">
+        <span>出た順番の履歴</span>
+      </div>
+      <p id="historyEmpty" class="history-empty">まだ数字が出ていません。</p>
+      <ol id="historyList" class="history-list"></ol>
+    </section>
+
+    <p class="note">ページをリロードすると履歴は自動的にリセットされます。</p>
+  </div>
+
+  <script>
+    (() => {
+      const MIN = 1;
+      const MAX = 50;
+      const TOTAL = MAX - MIN + 1;
+      const ANIMATION_DURATION = 300;
+      const ANIMATION_INTERVAL = 40;
+
+      // メモリ上のみで状態を管理するため、リロードすると自動で初期化される
+      let pool = [];
+      let history = [];
+      let latest = null;
+      let isDrawing = false;
+      let shuffleTimer = null;
+
+      const displayEl = document.getElementById("currentNumber");
+      const statusEl = document.getElementById("statusText");
+      const remainingEl = document.getElementById("remainingCount");
+      const drawnCountEl = document.getElementById("drawnCount");
+      const drawBtn = document.getElementById("drawBtn");
+      const resetBtn = document.getElementById("resetBtn");
+      const gridEl = document.getElementById("numberGrid");
+      const historyListEl = document.getElementById("historyList");
+      const historyEmptyEl = document.getElementById("historyEmpty");
+
+      const gridCells = new Map();
+
+      function buildGrid() {
+        gridEl.innerHTML = "";
+        gridCells.clear();
+        for (let n = MIN; n <= MAX; n++) {
+          const cell = document.createElement("div");
+          cell.className = "grid-cell";
+          cell.textContent = n;
+          cell.setAttribute("aria-label", `${n}（未抽選）`);
+          gridEl.appendChild(cell);
+          gridCells.set(n, cell);
+        }
+      }
+
+      // Fisher-Yatesシャッフルで重複のない抽選山札を作成
+      function createShuffledPool() {
+        const arr = [];
+        for (let n = MIN; n <= MAX; n++) {
+          arr.push(n);
+        }
+        for (let i = arr.length - 1; i > 0; i--) {
+          const j = Math.floor(Math.random() * (i + 1));
+          [arr[i], arr[j]] = [arr[j], arr[i]];
+        }
+        return arr;
+      }
+
+      function updateCounts() {
+        remainingEl.textContent = pool.length;
+        drawnCountEl.textContent = history.length;
+
+        if (pool.length === 0) {
+          drawBtn.disabled = true;
+          drawBtn.textContent = "すべて出ました";
+          statusEl.textContent = "1〜50のすべての数字が出ました";
+        } else {
+          drawBtn.disabled = false;
+          drawBtn.textContent = "数字を引く";
+          statusEl.textContent =
+            history.length === 0
+              ? "ボタンを押すか Space / Enter キーで抽選"
+              : `${history.length}回目の抽選結果`;
+        }
+      }
+
+      function updateGrid() {
+        const drawnSet = new Set(history);
+        for (let n = MIN; n <= MAX; n++) {
+          const cell = gridCells.get(n);
+          cell.classList.remove("drawn", "latest");
+          if (n === latest) {
+            cell.classList.add("drawn", "latest");
+            cell.setAttribute("aria-label", `${n}（最新）`);
+          } else if (drawnSet.has(n)) {
+            cell.classList.add("drawn");
+            cell.setAttribute("aria-label", `${n}（抽選済み）`);
+          } else {
+            cell.setAttribute("aria-label", `${n}（未抽選）`);
+          }
+        }
+      }
+
+      function renderHistory() {
+        historyListEl.innerHTML = "";
+        if (history.length === 0) {
+          historyEmptyEl.hidden = false;
+          return;
+        }
+        historyEmptyEl.hidden = true;
+
+        history.forEach((num, index) => {
+          const item = document.createElement("li");
+          item.className = "history-item";
+          if (index === history.length - 1) {
+            item.classList.add("latest");
+          }
+
+          const orderSpan = document.createElement("span");
+          orderSpan.className = "history-order";
+          orderSpan.textContent = `${index + 1}`;
+
+          const numSpan = document.createElement("span");
+          numSpan.className = "history-num";
+          numSpan.textContent = num;
+
+          item.appendChild(orderSpan);
+          item.appendChild(numSpan);
+          historyListEl.appendChild(item);
+        });
+      }
+
+      function finalizeDraw(result) {
+        latest = result;
+        history.push(result);
+
+        displayEl.textContent = result;
+        displayEl.classList.remove("is-shuffling", "is-empty", "is-pop");
+        void displayEl.offsetWidth;
+        displayEl.classList.add("is-pop");
+
+        isDrawing = false;
+        updateCounts();
+        updateGrid();
+        renderHistory();
+      }
+
+      function draw() {
+        if (isDrawing || pool.length === 0) return;
+
+        isDrawing = true;
+        drawBtn.disabled = true;
+        statusEl.textContent = "抽選中…";
+
+        const result = pool.pop();
+        const previewCandidates = pool.length > 0 ? [...pool, result] : null;
+        const startTime = Date.now();
+
+        displayEl.classList.remove("is-empty", "is-pop");
+        displayEl.classList.add("is-shuffling");
+
+        shuffleTimer = setInterval(() => {
+          if (Date.now() - startTime >= ANIMATION_DURATION) {
+            clearInterval(shuffleTimer);
+            shuffleTimer = null;
+            finalizeDraw(result);
+            return;
+          }
+          const fakeNum = previewCandidates
+            ? previewCandidates[Math.floor(Math.random() * previewCandidates.length)]
+            : Math.floor(Math.random() * TOTAL) + MIN;
+          displayEl.textContent = fakeNum;
+        }, ANIMATION_INTERVAL);
+      }
+
+      function reset() {
+        if (shuffleTimer !== null) {
+          clearInterval(shuffleTimer);
+          shuffleTimer = null;
+        }
+        isDrawing = false;
+        pool = createShuffledPool();
+        history = [];
+        latest = null;
+
+        displayEl.textContent = "--";
+        displayEl.classList.remove("is-shuffling", "is-pop");
+        displayEl.classList.add("is-empty");
+
+        updateCounts();
+        updateGrid();
+        renderHistory();
+        resetBtn.blur();
+      }
+
+      drawBtn.addEventListener("click", draw);
+      resetBtn.addEventListener("click", reset);
+
+      document.addEventListener("keydown", (e) => {
+        if (e.ctrlKey || e.metaKey || e.altKey || e.repeat) return;
+        if (e.code !== "Space" && e.code !== "Enter") return;
+        if (e.target.closest("button")) return;
+
+        if (e.code === "Space") {
+          e.preventDefault();
+        }
+        draw();
+      });
+
+      buildGrid();
+      reset();
+    })();
+  </script>
+</body>
+</html>
